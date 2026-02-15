@@ -6,6 +6,9 @@ import numpy as np
 from utills.detect_bbox import extract_bbox_with_text
 from utills.utills import Image
 from utills.utills import utills
+import base64
+from io import BytesIO
+from PIL import Image as PILImage # To distinguish from your custom Image class
 
 def init_session_state():
     """
@@ -34,6 +37,9 @@ def init_session_state():
 
 
 def render_dpad(line_info, key_prefix="arrow"):
+    # Initialize padding history if not already done
+    if "padding_history" not in line_info:
+        line_info["padding_history"] = [(0, 0, 0, 0)]
 
     # Use session state to track toggle state
     if f"{key_prefix}_edit_mode" not in st.session_state:
@@ -46,39 +52,92 @@ def render_dpad(line_info, key_prefix="arrow"):
             st.rerun(scope="fragment")
     else:
         # Render the D-pad
-        row1 = st.columns([1, 1,1])
+        row1 = st.columns([1, 1, 1])
         with row1[0]:
             if st.button("↺", key=f"{key_prefix}_reset"):
                 line_info["pb"] = 0
                 line_info["pt"] = 0
                 line_info["pl"] = 0
                 line_info["pr"] = 0
+                line_info["padding_history"] = [(0, 0, 0, 0)]
                 line_info["padding_corrected"] = False
                 st.rerun(scope="fragment")
         with row1[1]:
-            if st.button("▲", key=f"{key_prefix}_up"):
-                line_info["pb"] += 10
+            if st.button("▲", key=f"{key_prefix}_expand_up"):
+                line_info["pb"] += 5
+                line_info["padding_history"].append((line_info["pl"], line_info["pr"], line_info["pt"], line_info["pb"]))
                 line_info["padding_corrected"] = True
                 st.rerun(scope="fragment")
+        with row1[2]:
+            undo_disabled = len(line_info["padding_history"]) <= 1
+            if st.button("↶", key=f"{key_prefix}_undo", disabled=undo_disabled):
+                if len(line_info["padding_history"]) > 1:
+                    line_info["padding_history"].pop()
+                    pl, pr, pt, pb = line_info["padding_history"][-1]
+                    line_info["pl"] = pl
+                    line_info["pr"] = pr
+                    line_info["pt"] = pt
+                    line_info["pb"] = pb
+                    if len(line_info["padding_history"]) == 1:
+                        line_info["padding_corrected"] = False
+                    st.rerun(scope="fragment")
 
-        row2 = st.columns([1, 1,1])
+        row2 = st.columns([1, 1, 1])
         with row2[0]:
-            if st.button("◀", key=f"{key_prefix}_left"):
+            if st.button("◀", key=f"{key_prefix}_expand_left"):
                 line_info["pl"] += 10
+                line_info["padding_history"].append((line_info["pl"], line_info["pr"], line_info["pt"], line_info["pb"]))
                 line_info["padding_corrected"] = True
                 st.rerun(scope="fragment")
         with row2[1]:
-             if st.button("▼", key=f"{key_prefix}_down"):
-                line_info["pt"] += 10
+             if st.button("▼", key=f"{key_prefix}_expand_down"):
+                line_info["pt"] += 5
+                line_info["padding_history"].append((line_info["pl"], line_info["pr"], line_info["pt"], line_info["pb"]))
                 line_info["padding_corrected"] = True
                 st.rerun(scope="fragment")
         with row2[2]:
-            if st.button("▶", key=f"{key_prefix}_right"):
+            if st.button("▶", key=f"{key_prefix}_expand_right"):
                 line_info["pr"] += 10
+                line_info["padding_history"].append((line_info["pl"], line_info["pr"], line_info["pt"], line_info["pb"]))
                 line_info["padding_corrected"] = True
                 st.rerun(scope="fragment")
 
+        row3 = st.columns([1, 1, 1])
+        with row3[1]:
+            if st.button("▽", key=f"{key_prefix}_shrink_up"):
+                line_info["pb"] -= 2
+                line_info["padding_history"].append((line_info["pl"], line_info["pr"], line_info["pt"], line_info["pb"]))
+                line_info["padding_corrected"] = True
+                st.rerun(scope="fragment")
 
+        row4 = st.columns([1, 1, 1])
+        with row4[0]:
+            if st.button("▷", key=f"{key_prefix}_shrink_left"):
+                line_info["pl"] -= 20
+                line_info["padding_history"].append((line_info["pl"], line_info["pr"], line_info["pt"], line_info["pb"]))
+                line_info["padding_corrected"] = True
+                st.rerun(scope="fragment")
+        with row4[1]:
+             if st.button("△", key=f"{key_prefix}_shrink_down"):
+                line_info["pt"] -= 2
+                line_info["padding_history"].append((line_info["pl"], line_info["pr"], line_info["pt"], line_info["pb"]))
+                line_info["padding_corrected"] = True
+                st.rerun(scope="fragment")
+        with row4[2]:
+            if st.button("◁", key=f"{key_prefix}_shrink_right"):
+                line_info["pr"] -= 20
+                line_info["padding_history"].append((line_info["pl"], line_info["pr"], line_info["pt"], line_info["pb"]))
+                line_info["padding_corrected"] = True
+                st.rerun(scope="fragment")
+
+def get_image_base64(img_array):
+    """Convert a numpy array image to a base64 string."""
+    # Convert numpy array to PIL Image
+    pil_img = PILImage.fromarray(img_array)
+    buffered = BytesIO()
+    pil_img.save(buffered, format="JPEG")
+    img_str = base64.b64encode(buffered.getvalue()).decode()
+    return f"data:image/jpeg;base64,{img_str}"
 
 
 @st.fragment
@@ -117,6 +176,55 @@ def show_segment_compact(segment_idx, line_info, base_img, unique_tag=""):
 
     # (A) Cropped image
     with col_img:
+        # try:
+        #     cropped_img = Image(base_img).crop(
+        #         line_info["bbox"],
+        #         pl=line_info["pl"],
+        #         pr=line_info["pr"],
+        #         pt=line_info["pt"],
+        #         pb=line_info["pb"]
+        #     )
+            
+        #     # Check if the cropped image is valid and has dimensions
+        #     if cropped_img is not None and cropped_img.size > 0:
+        #         if cropped_img.shape[0] > 0 and cropped_img.shape[1] > 0:
+        #             st.image(cropped_img)
+        #         else:
+        #             st.error("Crop area collapsed to 0 pixels. Reset (↺) padding.")
+        #     else:
+        #         st.error("Invalid crop area. Either undo (↶) or reset (↺) padding.")
+        # except Exception as e:
+        #     st.error(f"Cropping error: {e}")
+        #     if st.button("Reset Padding for this segment", key=f"err_res_{unique_tag}_{segment_idx}"):
+        #         line_info["pl"] = line_info["pr"] = line_info["pt"] = line_info["pb"] = 0
+        #         st.rerun(scope="fragment")
+        # ---------------------------------------------------------------------------
+        # cropped_img = Image(base_img).crop(
+        #     line_info["bbox"],
+        #     pl=line_info["pl"],
+        #     pr=line_info["pr"],
+        #     pt=line_info["pt"],
+        #     pb=line_info["pb"]
+        # )
+
+        # # CHECK: Is the image valid?
+        # if cropped_img is not None and cropped_img.size > 0:
+        #     # Image is healthy, show it
+        #     st.image(cropped_img)
+        # else:
+        #     # ERROR: The crop collapsed. 
+        #     # 1. Stop storing the history (remove the bad entry)
+        #     if len(line_info.get("padding_history", [])) > 1:
+        #         line_info["padding_history"].pop()
+        #         # 2. Revert coordinates to the last known good state
+        #         pl, pr, pt, pb = line_info["padding_history"][-1]
+        #         line_info["pl"], line_info["pr"], line_info["pt"], line_info["pb"] = pl, pr, pt, pb
+            
+        #     # 3. Inform the user and force a rerun to show the reverted state
+        #     st.error("Invalid adjustment: Crop area disappeared. Reverting...")
+        #     st.rerun(scope="fragment")
+        # ---------------------------------------------------------------------------
+        # 1. Calculate the crop
         cropped_img = Image(base_img).crop(
             line_info["bbox"],
             pl=line_info["pl"],
@@ -124,7 +232,24 @@ def show_segment_compact(segment_idx, line_info, base_img, unique_tag=""):
             pt=line_info["pt"],
             pb=line_info["pb"]
         )
-        st.image(cropped_img )
+
+        # CHECK: Is the image valid?
+        if cropped_img is not None and cropped_img.size > 0:
+            # Convert to Base64 instead of using st.image
+            img_base64 = get_image_base64(cropped_img)
+            # Display via HTML to prevent 404 errors
+            st.markdown(
+                f'<img src="{img_base64}" style="width:100%; border:1px solid #ccc; border-radius:5px;">',
+                unsafe_allow_html=True
+            )
+        else:
+            # Revert logic if the crop collapsed
+            if "padding_history" in line_info and len(line_info["padding_history"]) > 1:
+                line_info["padding_history"].pop()
+                pl, pr, pt, pb = line_info["padding_history"][-1]
+                line_info["pl"], line_info["pr"], line_info["pt"], line_info["pb"] = pl, pr, pt, pb
+            st.error("Invalid crop area. Reverting...")
+            st.rerun(scope="fragment")
 
     # (B) D-pad
     with col_dpad:
@@ -184,12 +309,33 @@ def main():
             # Load PDF
             st.session_state.pdf_doc = fitz.open(stream=pdf_file.read(), filetype="pdf")
             st.session_state.pdf_file = pdf_file
+        else:
+            # Clear PDF when removed
+            st.session_state.pdf_file = None
+            st.session_state.pdf_doc = None
+            st.session_state.extraction_results = {}
+            st.session_state.corrected_upload_images = {}
+            st.session_state.page_num_idx = 0
 
         st.header("2. Upload Page Images")
         st.write("Name each file as `page_{page_num}.jpg` or `.png` to match the PDF page.")
         uploaded_imgs = st.file_uploader("Upload page images", 
                                          type=["jpg","jpeg","png"],
                                          accept_multiple_files=True)
+        
+        # Track uploaded file names to detect changes
+        current_file_names = set([f.name for f in uploaded_imgs]) if uploaded_imgs else set()
+        if "last_uploaded_file_names" not in st.session_state:
+            st.session_state.last_uploaded_file_names = set()
+        
+        # Only clear if files actually changed
+        if current_file_names != st.session_state.last_uploaded_file_names:
+            st.session_state.uploaded_images = {}
+            st.session_state.corrected_upload_images = {}
+            st.session_state.extraction_results = {}
+            st.session_state.page_num_idx = 0
+            st.session_state.last_uploaded_file_names = current_file_names
+        
         if uploaded_imgs:
             for img_file in uploaded_imgs:
                 fname = img_file.name
@@ -197,18 +343,28 @@ def main():
                     pnum_str = fname.split("_")[1].split(".")[0]
                     pnum = int(pnum_str)
                     
-                     # Read the uploaded file as a byte array
-                    file_bytes = np.asarray(bytearray(img_file.read()), dtype=np.uint8)
+                    # Only process if not already in uploaded_images
+                    if pnum not in st.session_state.uploaded_images:
+                        # Read the uploaded file as a byte array
+                        file_bytes = np.asarray(bytearray(img_file.read()), dtype=np.uint8)
 
-                    # Decode the byte stream to an image (OpenCV reads it in BGR format)
-                    image_bgr = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
+                        # Decode the byte stream to an image (OpenCV reads it in BGR format)
+                        image_bgr = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
 
-                    # Convert the image to RGB format
-                    image_rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
+                        # Convert the image to RGB format
+                        image_rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
 
-                    st.session_state.uploaded_images[pnum] = image_rgb
+                        st.session_state.uploaded_images[pnum] = image_rgb
                 except Exception as e:
                     st.warning(f"Could not parse page number from filename: {fname}")
+        else:
+            # Clear session state when no files are uploaded
+            if st.session_state.uploaded_images:  # Only if there were files before
+                st.session_state.uploaded_images = {}
+                st.session_state.corrected_upload_images = {}
+                st.session_state.extraction_results = {}
+                st.session_state.page_num_idx = 0
+                st.session_state.last_uploaded_file_names = set()
 
         # Show status
         pdf_pages_count = len(st.session_state.pdf_doc) if st.session_state.pdf_doc else 0
@@ -264,7 +420,8 @@ def main():
                             "approved": True,
                             "text_corrected": False,
                             "padding_corrected": False,
-                            "pl": 0, "pr": 0, "pt": 0, "pb": 0
+                            "pl": 0, "pr": 0, "pt": 0, "pb": 0,
+                            "padding_history": [(0, 0, 0, 0)]
                         })
                     
 
